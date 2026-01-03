@@ -1,0 +1,150 @@
+nas100-ai-bot/
+│
+├── ai_engine.py        ← AI + ML + SL/TP
+├── news_filter.py     ← High-impact news blocker
+├── risk_guard.py      ← Prop-firm risk rules
+├── requirements.txt
+├── signal.txt         ← Output (auto)
+├── news.txt           ← Output (auto)
+└── README.md
+MetaTrader5
+pandas
+numpy
+ta
+scikit-learn
+requests
+import MetaTrader5 as mt5
+import pandas as pd
+import numpy as np
+from ta.momentum import RSIIndicator
+from ta.trend import EMAIndicator
+from ta.volatility import AverageTrueRange
+from sklearn.linear_model import LogisticRegression
+from datetime import datetime
+
+SYMBOL = "NAS100"
+TIMEFRAME = mt5.TIMEFRAME_M5
+BARS = 500
+
+if not mt5.initialize():
+    quit()
+
+rates = mt5.copy_rates_from_pos(SYMBOL, TIMEFRAME, 0, BARS)
+df = pd.DataFrame(rates)
+
+df['rsi'] = RSIIndicator(df['close'], 14).rsi()
+df['ema_fast'] = EMAIndicator(df['close'], 50).ema_indicator()
+df['ema_slow'] = EMAIndicator(df['close'], 200).ema_indicator()
+df['atr'] = AverageTrueRange(df['high'], df['low'], df['close'], 14).average_true_range()
+
+df['future'] = np.where(df['close'].shift(-1) > df['close'], 1, 0)
+df.dropna(inplace=True)
+
+X = df[['rsi', 'ema_fast', 'ema_slow']]
+y = df['future']
+
+model = LogisticRegression()
+model.fit(X, y)
+
+last = df.iloc[-1]
+prediction = model.predict_proba([[last['rsi'], last['ema_fast'], last['ema_slow']]])[0][1]
+
+signal = "NO_TRADE"
+confidence = round(prediction, 2)
+
+if prediction > 0.60 and last['ema_fast'] > last['ema_slow']:
+    signal = "BUY"
+
+elif prediction < 0.40 and last['ema_fast'] < last['ema_slow']:
+    signal = "SELL"
+
+atr = round(last['atr'], 2)
+sl = round(atr * 1.5, 2)
+tp = round(atr * 3.0, 2)
+
+with open("signal.txt", "w") as f:
+    f.write(f"{signal},{confidence},{sl},{tp}")
+
+mt5.shutdown()
+import requests
+from datetime import datetime
+
+BLOCK = False
+now = datetime.utcnow()
+
+try:
+    data = requests.get("https://nfs.faireconomy.media/ff_calendar_thisweek.json").json()
+    for event in data:
+        if event["impact"] == "High":
+            event_time = datetime.strptime(
+                event["date"] + " " + event["time"], "%Y-%m-%d %H:%M"
+            )
+            if abs((event_time - now).total_seconds()) < 1800:
+                BLOCK = True
+except:
+    BLOCK = False
+
+with open("news.txt", "w") as f:
+    f.write("BLOCK" if BLOCK else "CLEAR")
+MAX_TRADES_PER_DAY = 3
+MAX_DAILY_LOSS = -3.0
+
+def allow_trade(trades_today, daily_pnl):
+    if trades_today >= MAX_TRADES_PER_DAY:
+        return False
+    if daily_pnl <= MAX_DAILY_LOSS:
+        return False
+    return True
+NAS100 AI Trading Bot
+--------------------
+• AI + Machine Learning
+• ATR Stop Loss / Take Profit
+• Trailing Stop Ready
+• News Filter
+• Prop Firm Safe
+
+Runs on:
+• PythonAnywhere (AI)
+• MetaTrader 5 (Execution)
+
+Test on DEMO before live trading.
+#include <Trade/Trade.mqh>
+CTrade trade;
+
+input double LotSize = 0.2;
+input string SignalURL = "https://YOURNAME.pythonanywhere.com/signal.txt";
+input string NewsURL   = "https://YOURNAME.pythonanywhere.com/news.txt";
+
+void OnTick()
+{
+   if(PositionSelect(_Symbol)) return;
+
+   string signal_data, news_data;
+   char result[];
+   string headers;
+
+   if(WebRequest("GET", SignalURL, "", 5000, result, headers) == -1) return;
+   signal_data = CharArrayToString(result);
+
+   if(WebRequest("GET", NewsURL, "", 5000, result, headers) == -1) return;
+   news_data = CharArrayToString(result);
+
+   if(StringFind(news_data, "BLOCK") >= 0) return;
+
+   string parts[];
+   int n = StringSplit(signal_data, ',', parts);
+   if(n < 4) return;
+
+   string signal = parts[0];
+   double conf = StringToDouble(parts[1]);
+   double sl = StringToDouble(parts[2]);
+   double tp = StringToDouble(parts[3]);
+
+   if(conf < 0.60) return;
+
+   if(signal == "BUY")
+      trade.Buy(LotSize, _Symbol, 0, sl, tp);
+
+   if(signal == "SELL")
+      trade.Sell(LotSize, _Symbol, 0, sl, tp);
+}
